@@ -1,159 +1,96 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-
-type StopCoordinates = {
-  latitude: number;
-  longitude: number;
-};
+import { useEffect, useMemo, useRef, useState } from "react";
+import { loadGoogleMaps } from "@/lib/googleMaps";
+import { DEFAULT_MAP_CENTER, STANDARD_MAP_OPTIONS } from "@/lib/mapConfig";
 
 type RouteStop = {
   stopName: string;
   order: number;
-  coordinates: StopCoordinates;
+  coordinates: { latitude: number; longitude: number };
 };
 
-type RouteDetailMapProps = {
-  stops: RouteStop[];
-};
-
-const DEFAULT_CENTER: [number, number] = [33.6844, 73.0479];
-
-const fixLeafletIcons = () => {
-  delete (L.Icon.Default.prototype as any)._getIconUrl;
-  L.Icon.Default.mergeOptions({
-    iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-    iconRetinaUrl:
-      "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-    shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-  });
-};
-
-const createNumberedIcon = (number: number) =>
-  L.divIcon({
-    className: "",
-    html: `<div style="
-      background-color: #1A3C5E;
-      color: white;
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: bold;
-      font-size: 14px;
-      border: 2px solid white;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    ">${number}</div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-  });
-
-export default function RouteDetailMap({ stops }: RouteDetailMapProps) {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-
-  const validStops = useMemo(
+export default function RouteDetailMap({ stops }: { stops: RouteStop[] }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const orderedStops = useMemo(
     () =>
-      stops.filter(
-        (stop) =>
-          typeof stop?.coordinates?.latitude === "number" &&
-          typeof stop?.coordinates?.longitude === "number",
-      ),
+      stops
+        .filter(
+          (stop) =>
+            Number.isFinite(stop.coordinates?.latitude) &&
+            Number.isFinite(stop.coordinates?.longitude),
+        )
+        .sort((a, b) => a.order - b.order),
     [stops],
   );
 
-  const orderedStops = useMemo(
-    () => [...validStops].sort((a, b) => a.order - b.order),
-    [validStops],
-  );
-
-  const center: [number, number] = useMemo(
-    () =>
-      orderedStops.length
-        ? [
-            orderedStops[0].coordinates.latitude,
-            orderedStops[0].coordinates.longitude,
-          ]
-        : DEFAULT_CENTER,
-    [orderedStops],
-  );
-
-  const positions: [number, number][] = useMemo(
-    () =>
-      orderedStops.map((stop) => [
-        stop.coordinates.latitude,
-        stop.coordinates.longitude,
-      ]),
-    [orderedStops],
-  );
-
   useEffect(() => {
-    const mapContainer = mapContainerRef.current;
-    if (!mapContainer) return;
+    let disposed = false;
+    const markers: google.maps.Marker[] = [];
+    let map: google.maps.Map | undefined;
+    let line: google.maps.Polyline | undefined;
 
-    // Defensive cleanup for HMR/StrictMode remounts.
-    if (mapRef.current) {
-      mapRef.current.remove();
-      mapRef.current = null;
-    }
-    if ((mapContainer as any)._leaflet_id) {
-      delete (mapContainer as any)._leaflet_id;
-    }
-    mapContainer.innerHTML = "";
-
-    fixLeafletIcons();
-
-    const map = L.map(mapContainer, {
-      center,
-      zoom: 13,
-    });
-    mapRef.current = map;
-
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-    }).addTo(map);
-
-    orderedStops.forEach((stop) => {
-      L.marker([stop.coordinates.latitude, stop.coordinates.longitude], {
-        icon: createNumberedIcon(stop.order),
+    loadGoogleMaps()
+      .then((maps) => {
+        if (disposed || !containerRef.current) return;
+        const path = orderedStops.map((stop) => ({
+          lat: stop.coordinates.latitude,
+          lng: stop.coordinates.longitude,
+        }));
+        map = new maps.Map(containerRef.current, {
+          ...STANDARD_MAP_OPTIONS,
+          center: path[0] || DEFAULT_MAP_CENTER,
+          zoom: 13,
+        });
+        const bounds = new maps.LatLngBounds();
+        path.forEach((position, index) => {
+          bounds.extend(position);
+          markers.push(
+            new maps.Marker({
+              map,
+              position,
+              label: { text: String(orderedStops[index].order), color: "#fff" },
+              title: orderedStops[index].stopName,
+        }));
+        });
+        if (path.length > 1) {
+          line = new maps.Polyline({
+            map,
+            path,
+            strokeColor: "#1A3C5E",
+            strokeOpacity: 0.85,
+            strokeWeight: 4,
+          });
+        }
+        if (path.length) map.fitBounds(bounds, 40);
       })
-        .bindPopup(
-          `<div><p style="font-weight:600; margin:0;">${stop.stopName}</p><p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Stop ${stop.order}</p></div>`,
-        )
-        .addTo(map);
-    });
-
-    if (positions.length > 1) {
-      L.polyline(positions, {
-        color: "#1A3C5E",
-        weight: 3,
-        dashArray: "5, 10",
-      }).addTo(map);
-    }
-
-    if (positions.length) {
-      map.fitBounds(L.latLngBounds(positions), { padding: [40, 40] });
-    }
+      .catch((reason: unknown) => {
+        if (!disposed) {
+          setError(reason instanceof Error ? reason.message : "Google Maps could not be loaded.");
+        }
+      });
 
     return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      if ((mapContainer as any)._leaflet_id) {
-        delete (mapContainer as any)._leaflet_id;
-      }
-      mapContainer.innerHTML = "";
+      disposed = true;
+      markers.forEach((marker) => marker.setMap(null));
+      line?.setMap(null);
+      map = undefined;
     };
-  }, [center, orderedStops, positions]);
+  }, [orderedStops]);
 
   return (
-    <div className="h-96 w-full overflow-hidden rounded-xl">
-      <div ref={mapContainerRef} className="h-full w-full" />
+    <div className="relative h-96 w-full overflow-hidden rounded-xl">
+      <div ref={containerRef} className="h-full w-full" />
+      {error ? <MapError message={error} /> : null}
+    </div>
+  );
+}
+
+function MapError({ message }: { message: string }) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4 text-center text-sm text-red-600">
+      {message}
     </div>
   );
 }
