@@ -16,7 +16,15 @@ function parseServiceAccount(): ServiceAccount {
     );
   }
 
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      "FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON (keep it on one line; do not break quotes)",
+    );
+  }
+
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -44,8 +52,10 @@ function getAdminApp(): App {
   const existing = getApps()[0];
   if (existing) return existing;
 
+  const serviceAccount = parseServiceAccount();
   return initializeApp({
-    credential: cert(parseServiceAccount()),
+    credential: cert(serviceAccount),
+    projectId: serviceAccount.projectId,
   });
 }
 
