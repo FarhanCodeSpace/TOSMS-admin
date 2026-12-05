@@ -27,17 +27,15 @@ async function findOrCreateCustomer(
     const created = await paddle.customers.create({ email, name });
     return created.id;
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : typeof error === "object" &&
-            error !== null &&
-            "detail" in error &&
-            typeof error.detail === "string"
-          ? error.detail
-          : "";
-    const match = message.match(/customer of id (ctm_[a-z0-9]+)/i);
-    if (match?.[1]) return match[1];
+    // Email already has a Paddle customer: reuse it. Paddle's wording has
+    // changed over time ("customer of id ctm_…" → "existing customer ID ctm_…"),
+    // so take any customer ID found in the error rather than matching phrasing.
+    const err = (error ?? {}) as { code?: unknown; detail?: unknown; message?: unknown };
+    const text = [err.detail, err.message].filter((t) => typeof t === "string").join(" ");
+    const existingId = text.match(/\b(ctm_[a-z0-9]+)/i)?.[1];
+    if (existingId && (err.code === "customer_already_exists" || /exist|conflict/i.test(text))) {
+      return existingId;
+    }
     throw error;
   }
 }
