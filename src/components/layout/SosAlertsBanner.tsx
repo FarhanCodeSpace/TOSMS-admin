@@ -75,7 +75,10 @@ export default function SosAlertsBanner() {
         seen.current = new Set(next.map((a) => a.id));
         setAlerts(next);
       },
-      () => setAlerts([]),
+      (err) => {
+        console.error("SOS alerts listener failed:", err.code, err.message);
+        setAlerts([]);
+      },
     );
   }, [currentUser]);
 
