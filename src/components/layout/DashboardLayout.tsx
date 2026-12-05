@@ -14,6 +14,7 @@ import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
+import SosAlertsBanner from "./SosAlertsBanner";
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const { currentUser, isLoading: authLoading } = useAuth();
@@ -184,6 +185,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         }`}
       >
         <Header onToggleMobileMenu={() => setIsMobileMenuOpen(true)} />
+        <SosAlertsBanner />
         <main className="min-h-[calc(100vh-4rem)] bg-[var(--background)] p-4 md:p-6">
           {children}
         </main>

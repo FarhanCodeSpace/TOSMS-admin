@@ -10,4 +10,5 @@ export const COLLECTIONS = {
   REVIEWS: "reviews",
   SETTINGS: "settings",
   NOTIFICATIONS: "adminNotifications",
+  SOS_ALERTS: "sosAlerts",
 } as const;

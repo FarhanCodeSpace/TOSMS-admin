@@ -8,12 +8,15 @@ function CheckoutInner() {
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("Preparing secure checkout…");
+  /** Set once paid: a tappable link back to the app (see below). */
+  const [appLink, setAppLink] = useState<string | null>(null);
 
   const transactionId = searchParams.get("_ptxn");
   const returnUrlParam = searchParams.get("returnUrl");
 
+  // Only app links: tosms:// (dev/production build) or exp:// (Expo Go).
   const returnUrl = useMemo(() => {
-    if (returnUrlParam && returnUrlParam.startsWith("tosms://")) {
+    if (returnUrlParam && /^(tosms|exp|exps):\/\//.test(returnUrlParam)) {
       return returnUrlParam;
     }
     return "tosms://payment-return";
@@ -48,8 +51,12 @@ function CheckoutInner() {
                   typeof event.data.id === "string" &&
                   event.data.id) ||
                 transactionId;
+              const link = `${returnUrl}?transactionId=${encodeURIComponent(id)}`;
               setStatus("Payment successful. Returning to TOSMS…");
-              window.location.href = `${returnUrl}?transactionId=${encodeURIComponent(id)}`;
+              setAppLink(link);
+              // Chrome on Android often blocks opening an app link without a
+              // tap, so this may do nothing — the button below always works.
+              window.location.href = link;
             }
             if (event.name === "checkout.closed") {
               setStatus("Checkout closed. You can return to the app.");
@@ -90,6 +97,14 @@ function CheckoutInner() {
         ) : (
           <p className="text-slate-300 text-sm">{status}</p>
         )}
+        {appLink ? (
+          <a
+            href={appLink}
+            className="mt-6 inline-block w-full rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-500"
+          >
+            Return to TOSMS app
+          </a>
+        ) : null}
         <p className="text-slate-500 text-xs mt-6">
           Powered by Paddle Sandbox. Do not close this window until payment
           completes.
