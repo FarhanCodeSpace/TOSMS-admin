@@ -7,11 +7,15 @@ export async function loadLeaflet(): Promise<typeof Leaflet> {
   return (await import("leaflet")).default;
 }
 
-/** Free basemap: OpenStreetMap data, Carto tiles. No API key. */
+// Free Carto Basemaps key (non-commercial tier). Without it tiles show an
+// "API key required" watermark.
+const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_KEY;
+
+/** Free basemap: OpenStreetMap data, Carto tiles. */
 export function addBaseLayer(L: typeof Leaflet, map: Leaflet.Map) {
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  const keyQuery = CARTO_KEY ? `?key=${encodeURIComponent(CARTO_KEY)}` : "";
+  L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${keyQuery}`, {
     maxZoom: 19,
-    subdomains: "abcd",
     attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
   }).addTo(map);
 }

@@ -11,6 +11,7 @@ import {
 import L from "leaflet";
 import toast from "react-hot-toast";
 import "leaflet/dist/leaflet.css";
+import { addBaseLayer } from "@/lib/leafletMap";
 
 type Coordinates = {
   latitude: number;
@@ -113,9 +114,7 @@ export default function StopLocationPickerModal({
     );
     mapRef.current = map;
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-    }).addTo(map);
+    addBaseLayer(L, map);
 
     if (initialLocation) {
       updateMarkerPosition(initialLocation.latitude, initialLocation.longitude);
