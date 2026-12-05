@@ -1,9 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type * as Leaflet from "leaflet";
 import type { ActiveTrackingRide } from "@/app/dashboard/tracking/page";
-import { loadGoogleMaps } from "@/lib/googleMaps";
-import { DEFAULT_MAP_CENTER, STANDARD_MAP_OPTIONS } from "@/lib/mapConfig";
+import {
+  addBaseLayer,
+  DEFAULT_MAP_CENTER,
+  escapeHtml,
+  fetchRoadRoute,
+  labelIcon,
+  loadLeaflet,
+} from "@/lib/leafletMap";
 
 type TrackingMapProps = {
   activeRides: ActiveTrackingRide[];
@@ -21,154 +28,148 @@ function validPosition(lat: number, lng: number) {
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 }
 
-function escapeHtml(value: string) {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function popupHtml(ride: ActiveTrackingRide) {
+  return `<div style="font-size:12px;line-height:1.4"><strong>${escapeHtml(ride.driverName)}</strong><br>${escapeHtml(ride.routeName)}<br>Vehicle: ${escapeHtml(ride.vehiclePlate || "N/A")}<br>Speed: ${Math.max(0, Math.round(ride.speed ?? 0))} km/h</div>`;
 }
 
+function stopPath(ride: ActiveTrackingRide): [number, number][] {
+  return [...(ride.routeStops ?? [])]
+    .sort((a, b) => a.order - b.order)
+    .map((s) => [asNumber(s.coordinates.latitude), asNumber(s.coordinates.longitude)] as [number, number])
+    .filter(([lat, lng]) => validPosition(lat, lng));
+}
+
+/**
+ * Live map of all active rides. Leaflet + OpenStreetMap (free, no key).
+ * Markers are moved in place on each location update; routes are only
+ * redrawn when a ride's stops change, and the view only auto-fits when
+ * the set of active rides changes — so the map doesn't jump around.
+ */
 export default function TrackingMap({
   activeRides,
-  selectedRideId,
   focusedDriverId,
   onDriverSelect,
   isLoadingInitialData,
 }: TrackingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<google.maps.Map | null>(null);
-  const markerRefs = useRef<Record<string, google.maps.Marker>>({});
-  const infoRefs = useRef<Record<string, google.maps.InfoWindow>>({});
-  const overlaysRef = useRef<Array<google.maps.Marker | google.maps.Polyline>>([]);
+  const LRef = useRef<typeof Leaflet | null>(null);
+  const mapRef = useRef<Leaflet.Map | null>(null);
+  const driverMarkers = useRef<Record<string, Leaflet.Marker>>({});
+  const routeLayers = useRef<Record<string, { key: string; layer: Leaflet.LayerGroup }>>({});
+  const fittedKey = useRef<string>("");
+  const onSelectRef = useRef(onDriverSelect);
+  onSelectRef.current = onDriverSelect;
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let disposed = false;
-    loadGoogleMaps()
-      .then((maps) => {
-        if (disposed || !containerRef.current) return;
-        mapRef.current = new maps.Map(containerRef.current, {
-          ...STANDARD_MAP_OPTIONS,
-          center: DEFAULT_MAP_CENTER,
-          zoom: 11,
-        });
-        setReady(true);
-      })
-      .catch((reason: unknown) => {
-        if (!disposed) {
-          setError(reason instanceof Error ? reason.message : "Google Maps could not be loaded.");
-        }
-      });
-
+    loadLeaflet().then((L) => {
+      if (disposed || !containerRef.current) return;
+      LRef.current = L;
+      mapRef.current = L.map(containerRef.current).setView(DEFAULT_MAP_CENTER, 11);
+      addBaseLayer(L, mapRef.current);
+      setReady(true);
+    });
     return () => {
       disposed = true;
-      Object.values(markerRefs.current).forEach((marker) => marker.setMap(null));
-      overlaysRef.current.forEach((overlay) => overlay.setMap(null));
+      mapRef.current?.remove();
       mapRef.current = null;
-      markerRefs.current = {};
-      infoRefs.current = {};
-      overlaysRef.current = [];
-      setReady(false);
+      driverMarkers.current = {};
+      routeLayers.current = {};
+      fittedKey.current = "";
     };
   }, []);
 
   useEffect(() => {
+    const L = LRef.current;
     const map = mapRef.current;
-    if (!map || !ready) return;
+    if (!ready || !L || !map) return;
 
-    Object.values(markerRefs.current).forEach((marker) => marker.setMap(null));
-    overlaysRef.current.forEach((overlay) => overlay.setMap(null));
-    markerRefs.current = {};
-    infoRefs.current = {};
-    overlaysRef.current = [];
+    const liveRideIds = new Set(activeRides.map((r) => r.rideId));
+    const liveDriverIds = new Set(activeRides.map((r) => r.driverId));
 
-    const bounds = new google.maps.LatLngBounds();
+    // Remove rides/drivers that are no longer active.
+    Object.entries(routeLayers.current).forEach(([rideId, { layer }]) => {
+      if (!liveRideIds.has(rideId)) {
+        layer.remove();
+        delete routeLayers.current[rideId];
+      }
+    });
+    Object.entries(driverMarkers.current).forEach(([driverId, marker]) => {
+      if (!liveDriverIds.has(driverId)) {
+        marker.remove();
+        delete driverMarkers.current[driverId];
+      }
+    });
+
+    const allPoints: [number, number][] = [];
+
     activeRides.forEach((ride) => {
+      // Route + stops (redraw only if stops changed).
+      const path = stopPath(ride);
+      allPoints.push(...path);
+      const key = JSON.stringify(path);
+      if (routeLayers.current[ride.rideId]?.key !== key) {
+        routeLayers.current[ride.rideId]?.layer.remove();
+        const layer = L.layerGroup().addTo(map);
+        routeLayers.current[ride.rideId] = { key, layer };
+        path.forEach((p, i) => L.marker(p, { icon: labelIcon(L, String(i + 1), "#E63946", 24) }).addTo(layer));
+        fetchRoadRoute(path).then((road) => {
+          if (routeLayers.current[ride.rideId]?.layer === layer && road.length > 1) {
+            L.polyline(road, { color: "#1A3C5E", weight: 4, opacity: 0.8 }).addTo(layer);
+          }
+        });
+      }
+
+      // Driver marker (move in place).
       const lat = asNumber(ride.latitude);
       const lng = asNumber(ride.longitude);
       if (!validPosition(lat, lng)) return;
-
-      const position = { lat, lng };
-      bounds.extend(position);
-      const marker = new google.maps.Marker({
-        map,
-        position,
-        title: ride.driverName,
-        label: { text: (ride.driverInitials || "DR").slice(0, 2), color: "#fff" },
-        zIndex: 1000,
-      });
-      const infoWindow = new google.maps.InfoWindow({
-        content: `<div style="font-size:12px;line-height:1.4"><strong>${escapeHtml(ride.driverName)}</strong><br>${escapeHtml(ride.routeName)}<br>Vehicle: ${escapeHtml(ride.vehiclePlate || "N/A")}<br>Speed: ${Math.max(0, Math.round(ride.speed ?? 0))} km/h</div>`,
-      });
-      marker.addListener("click", () => {
-        infoWindow.open({ map, anchor: marker });
-        onDriverSelect(ride.driverId);
-      });
-      markerRefs.current[ride.driverId] = marker;
-      infoRefs.current[ride.driverId] = infoWindow;
-
-      const stops = ride.routeStops
-        ? [...ride.routeStops].sort((a, b) => a.order - b.order)
-        : [];
-      const path = stops
-        .map((stop) => ({
-          lat: asNumber(stop.coordinates.latitude),
-          lng: asNumber(stop.coordinates.longitude),
-        }))
-        .filter((stop) => validPosition(stop.lat, stop.lng));
-      path.forEach((stop) => bounds.extend(stop));
-      if (path.length > 1) {
-        overlaysRef.current.push(
-          new google.maps.Polyline({
-            map,
-            path,
-            strokeColor: "#1A3C5E",
-            strokeOpacity: 0.8,
-            strokeWeight: 4,
-          }),
-        );
+      allPoints.push([lat, lng]);
+      const existing = driverMarkers.current[ride.driverId];
+      if (existing) {
+        existing.setLatLng([lat, lng]);
+        existing.setPopupContent(popupHtml(ride));
+      } else {
+        const marker = L.marker([lat, lng], {
+          icon: labelIcon(L, (ride.driverInitials || "DR").slice(0, 2), "#1A3C5E", 34),
+          zIndexOffset: 1000,
+          title: ride.driverName,
+        })
+          .bindPopup(popupHtml(ride))
+          .on("click", () => onSelectRef.current(ride.driverId))
+          .addTo(map);
+        driverMarkers.current[ride.driverId] = marker;
       }
-      path.forEach((stop, index) => {
-        overlaysRef.current.push(
-          new google.maps.Marker({
-            map,
-            position: stop,
-            label: { text: String(index + 1), color: "#0f172a" },
-          }),
-        );
-      });
     });
 
-    if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, 40);
-    } else {
-      map.setCenter(DEFAULT_MAP_CENTER);
-      map.setZoom(11);
+    // Auto-fit only when the set of active rides changes.
+    const setKey = [...liveRideIds].sort().join(",");
+    if (setKey !== fittedKey.current && allPoints.length) {
+      fittedKey.current = setKey;
+      if (allPoints.length > 1) map.fitBounds(allPoints, { padding: [40, 40], maxZoom: 15 });
+      else map.setView(allPoints[0], 14);
     }
-  }, [activeRides, onDriverSelect, ready, selectedRideId]);
+  }, [activeRides, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
-    const marker = focusedDriverId ? markerRefs.current[focusedDriverId] : undefined;
+    const marker = focusedDriverId ? driverMarkers.current[focusedDriverId] : undefined;
     if (!map || !marker) return;
-    map.panTo(marker.getPosition()!);
-    map.setZoom(14);
-    infoRefs.current[focusedDriverId!]?.open({ map, anchor: marker });
+    map.setView(marker.getLatLng(), 14);
+    marker.openPopup();
   }, [focusedDriverId]);
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative z-0 h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
-      {error ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4 text-center text-sm text-red-600">
-          {error}
-        </div>
-      ) : null}
       {activeRides.length === 0 ? (
-        <div className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-full border border-slate-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow">
+        <div className="pointer-events-none absolute left-1/2 top-4 z-[1000] -translate-x-1/2 rounded-full border border-slate-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow">
           No active rides
         </div>
       ) : null}
       {isLoadingInitialData ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/55">
+        <div className="pointer-events-none absolute inset-0 z-[1000] flex items-center justify-center bg-white/55">
           <div className="w-60 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-sm">
             <div className="h-3 w-1/2 animate-pulse rounded bg-slate-200" />
             <div className="mt-3 h-2.5 w-full animate-pulse rounded bg-slate-200" />

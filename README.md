@@ -55,14 +55,10 @@ NEXT_PUBLIC_FIREBASE_PROJECT_ID=your_project_id
 NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
 NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
 NEXT_PUBLIC_FIREBASE_APP_ID=your_app_id
-NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=your_google_maps_browser_key
 ```
 
-The Google Maps key must have the Maps JavaScript API enabled and should be
-restricted to the deployed application domains in Google Cloud Console.
-Google Maps also requires an active billing account on the same Cloud project;
-without billing, Google overlays the map with “For development purposes only”
-even when the key is otherwise valid.
+Maps use Leaflet with OpenStreetMap data (Carto tiles) and road routes from
+the public OSRM server — no API key or billing needed.
 
 ## Firebase Setup Steps
 
