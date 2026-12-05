@@ -408,16 +408,27 @@ export default function TrackingPage() {
       return;
     }
 
+    // Only consider live locations updated within the last 4 hours to avoid stale entries
+    const STALE_THRESHOLD_MS = 4 * 60 * 60 * 1000;
+
     const unsubscribe = onSnapshot(
       collection(db, COLLECTIONS.LIVE_LOCATIONS),
       (snapshot) => {
-        const locations = snapshot.docs.map((locationDoc) => {
-          const data = locationDoc.data() as LiveLocation;
-          return {
-            ...data,
-            driverId: data.driverId || locationDoc.id,
-          } as LiveLocation;
-        });
+        const nowMs = Date.now();
+        const locations = snapshot.docs
+          .map((locationDoc) => {
+            const data = locationDoc.data() as LiveLocation;
+            return {
+              ...data,
+              driverId: data.driverId || locationDoc.id,
+            } as LiveLocation;
+          })
+          .filter((loc) => {
+            // Drop locations that haven't been updated recently
+            if (!loc.updatedAt) return false;
+            const updatedMs = loc.updatedAt.toDate().getTime();
+            return nowMs - updatedMs <= STALE_THRESHOLD_MS;
+          });
 
         setLiveLocations(locations);
         setLastRefreshAt(new Date());
@@ -839,7 +850,10 @@ export default function TrackingPage() {
     const rides: ActiveTrackingRide[] = [];
 
     Object.values(ridesById).forEach((ride) => {
+      // Only show rides that are active AND belong to today — prevents stale
+      // rides with status=="active" from old days appearing in the live panel.
       if (ride.status !== "active") return;
+      if (ride.date && ride.date !== todayKey) return;
 
       const location =
         locationByRideId.get(ride.rideId) ||
