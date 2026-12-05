@@ -1,79 +1,57 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-
-type StopLocationPreviewMapProps = {
-  latitude: number;
-  longitude: number;
-};
-
-const fixLeafletIcons = () => {
-  delete (L.Icon.Default.prototype as any)._getIconUrl;
-  L.Icon.Default.mergeOptions({
-    iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-    iconRetinaUrl:
-      "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-    shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-  });
-};
+import { useEffect, useRef, useState } from "react";
+import { loadGoogleMaps } from "@/lib/googleMaps";
+import { STANDARD_MAP_OPTIONS } from "@/lib/mapConfig";
 
 export default function StopLocationPreviewMap({
   latitude,
   longitude,
-}: StopLocationPreviewMapProps) {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
+}: {
+  latitude: number;
+  longitude: number;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const mapContainer = mapContainerRef.current;
-    if (!mapContainer) return;
-
-    if (mapRef.current) {
-      mapRef.current.remove();
-      mapRef.current = null;
-    }
-    if ((mapContainer as any)._leaflet_id) {
-      delete (mapContainer as any)._leaflet_id;
-    }
-    mapContainer.innerHTML = "";
-
-    fixLeafletIcons();
-
-    const map = L.map(mapContainer, {
-      center: [latitude, longitude],
-      zoom: 14,
-      dragging: false,
-      zoomControl: false,
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
-      boxZoom: false,
-      keyboard: false,
-      attributionControl: false,
-    });
-    mapRef.current = map;
-
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(
-      map,
-    );
-    L.marker([latitude, longitude]).addTo(map);
+    let disposed = false;
+    let map: google.maps.Map | undefined;
+    let marker: google.maps.Marker | undefined;
+    loadGoogleMaps()
+      .then((maps) => {
+        if (disposed || !containerRef.current) return;
+        const position = { lat: latitude, lng: longitude };
+        map = new maps.Map(containerRef.current, {
+          ...STANDARD_MAP_OPTIONS,
+          center: position,
+          zoom: 14,
+          disableDefaultUI: true,
+          gestureHandling: "none",
+        });
+        marker = new maps.Marker({ map, position });
+      })
+      .catch((reason: unknown) => {
+        if (!disposed) {
+          setError(reason instanceof Error ? reason.message : "Google Maps could not be loaded.");
+        }
+      });
 
     return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      if ((mapContainer as any)._leaflet_id) {
-        delete (mapContainer as any)._leaflet_id;
-      }
-      mapContainer.innerHTML = "";
+      disposed = true;
+      marker?.setMap(null);
+      map = undefined;
     };
   }, [latitude, longitude]);
 
   return (
-    <div className="h-20 overflow-hidden rounded-lg border border-slate-200">
-      <div ref={mapContainerRef} className="h-full w-full" />
+    <div className="relative h-20 overflow-hidden rounded-lg border border-slate-200">
+      <div ref={containerRef} className="h-full w-full" />
+      {error ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-2 text-center text-[10px] text-red-600">
+          {error}
+        </div>
+      ) : null}
     </div>
   );
 }

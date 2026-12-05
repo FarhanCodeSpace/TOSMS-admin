@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
-import { MapContainer, Marker, Popup, TileLayer } from "react-leaflet";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { useEffect, useRef, useState } from "react";
+import { loadGoogleMaps } from "@/lib/googleMaps";
+import { DEFAULT_MAP_CENTER, STANDARD_MAP_OPTIONS } from "@/lib/mapConfig";
 
 type TrackingPoint = {
   id: string;
@@ -12,48 +11,66 @@ type TrackingPoint = {
   label?: string;
 };
 
-type TrackingMapProps = {
+export default function TrackingMap({
+  points,
+  center = [DEFAULT_MAP_CENTER.lat, DEFAULT_MAP_CENTER.lng],
+  zoom = 12,
+}: {
   points: TrackingPoint[];
   center?: [number, number];
   zoom?: number;
-};
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-const fixLeafletIcons = () => {
-  delete (L.Icon.Default.prototype as any)._getIconUrl;
-  L.Icon.Default.mergeOptions({
-    iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-    iconRetinaUrl:
-      "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-    shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-  });
-};
-
-export default function TrackingMap({
-  points,
-  center = [33.6844, 73.0479],
-  zoom = 12,
-}: TrackingMapProps) {
   useEffect(() => {
-    fixLeafletIcons();
-  }, []);
-
-  const mapCenter: [number, number] = points.length
-    ? [points[0].latitude, points[0].longitude]
-    : center;
+    let disposed = false;
+    let map: google.maps.Map | undefined;
+    const markers: google.maps.Marker[] = [];
+    loadGoogleMaps()
+      .then((maps) => {
+        if (disposed || !containerRef.current) return;
+        const mapCenter = points[0]
+          ? { lat: points[0].latitude, lng: points[0].longitude }
+          : { lat: center[0], lng: center[1] };
+        map = new maps.Map(containerRef.current, {
+          ...STANDARD_MAP_OPTIONS,
+          center: mapCenter,
+          zoom,
+        });
+        points.forEach((point) => {
+          const marker = new maps.Marker({
+            map,
+            position: { lat: point.latitude, lng: point.longitude },
+            title: point.label || "Tracking point",
+          });
+          const infoWindow = new maps.InfoWindow({
+            content: point.label || "Tracking point",
+          });
+          marker.addListener("click", () => infoWindow.open({ map, anchor: marker }));
+          markers.push(marker);
+        });
+      })
+      .catch((reason: unknown) => {
+        if (!disposed) {
+          setError(reason instanceof Error ? reason.message : "Google Maps could not be loaded.");
+        }
+      });
+    return () => {
+      disposed = true;
+      markers.forEach((marker) => marker.setMap(null));
+      map = undefined;
+    };
+  }, [center, points, zoom]);
 
   return (
-    <div className="h-80 w-full overflow-hidden rounded-xl border border-slate-200">
-      <MapContainer center={mapCenter} zoom={zoom} className="h-full w-full">
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="&copy; OpenStreetMap contributors"
-        />
-        {points.map((point) => (
-          <Marker key={point.id} position={[point.latitude, point.longitude]}>
-            <Popup>{point.label || "Tracking Point"}</Popup>
-          </Marker>
-        ))}
-      </MapContainer>
+    <div className="relative h-80 w-full overflow-hidden rounded-xl border border-slate-200">
+      <div ref={containerRef} className="h-full w-full" />
+      {error ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4 text-center text-sm text-red-600">
+          {error}
+        </div>
+      ) : null}
     </div>
   );
 }
