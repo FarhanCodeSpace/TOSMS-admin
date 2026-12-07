@@ -272,7 +272,14 @@ export default function NotificationBell() {
         }}
         className="relative p-2 rounded-lg hover:bg-[var(--surface-secondary)] transition-colors"
       >
-        <Bell className="h-5 w-5 text-[var(--text-muted)]" />
+        <Bell
+          className={cn(
+            "h-5 w-5 transition-colors",
+            unreadCount > 0
+              ? "text-[var(--accent)]"
+              : "text-[var(--text-muted)]",
+          )}
+        />
         {notifications.length > 0 && (
           <span className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-[var(--surface)]">
             {notifications.length > 9 ? "9+" : notifications.length}
